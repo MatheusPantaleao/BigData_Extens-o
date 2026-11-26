@@ -19,10 +19,6 @@ from sklearn.metrics import (
 )
 
 
-# True  = pula gráficos exploratórios e usa 10 mil linhas e 3 folds
-# False = roda a base completa com todos os gráficos e 10 folds
-MODO_TESTE = True
-
 # 1 carregamento e pre processamento
 print("Carregando o arquivo bruto")
 df = pd.read_csv('acidentes2023_todas_causas_tipos.csv', sep=';', encoding='latin1')
@@ -30,6 +26,12 @@ df.columns = df.columns.str.strip()
 
 linhas_iniciais = len(df)
 print(f"Total de registros na planilha original: {linhas_iniciais}\n")
+
+df = df.rename(columns={
+    'condicao_metereologic': 'condicao_meteorologica',
+    'condicao_metereologica': 'condicao_meteorologica'
+})
+df_bruto = df.copy()
 
 colunas_para_verificar = [
     'dia_semana', 'tipo_veiculo', 'tipo_pista', 'condicao_meteorologica',
@@ -47,10 +49,7 @@ for col in colunas_para_verificar:
         print(contagem)
         print(f"-> TOTAL DE CATEGORIAS DIFERENTES: {len(contagem)}")
 
-df = df.rename(columns={
-    'condicao_metereologic': 'condicao_meteorologica',
-    'condicao_metereologica': 'condicao_meteorologica'
-})
+
 
 colunas_vitimas = ['ilesos', 'feridos_leves', 'feridos_graves', 'mortos']
 colunas_analise = ['idade'] + colunas_para_verificar
@@ -62,6 +61,9 @@ for col in colunas_para_verificar:
 
 # Otimização de colunas com muitas variaveis, Top 10 e outros
 if 'tracado_via' in df.columns:
+    df['tracado_via'] = df['tracado_via'].apply(
+        lambda x: ';'.join(sorted(x.split(';'))) if isinstance(x, str) else x
+    )
     top_tracados = df['tracado_via'].value_counts().nlargest(10).index
     df['tracado_via'] = np.where(df['tracado_via'].isin(top_tracados), df['tracado_via'], 'outros')
 
@@ -125,72 +127,63 @@ print(f"Registros removidos nulos/inválidos: {linhas_iniciais - linhas_finais}\
 # 2 graficos
 ordem_classes = ['Leve/Ileso', 'Grave/Fatal']
 
-if not MODO_TESTE:
-    sns.set_theme(style="whitegrid")
-    ordem_dias = ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo']
+sns.set_theme(style="whitegrid")
+ordem_dias = ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo']
 
-    print("\nGerando Gráficos")
+print("\nGerando Gráficos Comparativos (Antes vs. Depois)")
 
-    for coluna in colunas_para_verificar:
-        if coluna in df_limpo.columns:
-            if coluna == 'dia_semana':
-                top5 = df_limpo[coluna].value_counts().reindex(ordem_dias).dropna()
-            else:
-                top5 = df_limpo[coluna].value_counts().head(5)
+for coluna in colunas_para_verificar:
+    if coluna in df_limpo.columns and coluna in df_bruto.columns:
+        # --- PREPARA DADOS ANTES (CRUS) ---
+        serie_bruta = df_bruto[coluna].fillna('Nulo / Vazio').astype(str)
+        if coluna == 'dia_semana':
+            top5_antes = serie_bruta.str.lower().value_counts().reindex(ordem_dias).dropna()
+        else:
+            top5_antes = serie_bruta.value_counts().head(5)
 
-            rotulos = [str(x).title() for x in top5.index]
+        # --- PREPARA DADOS DEPOIS (LIMPOS) ---
+        if coluna == 'dia_semana':
+            top5_depois = df_limpo[coluna].value_counts().reindex(ordem_dias).dropna()
+        else:
+            top5_depois = df_limpo[coluna].value_counts().head(5)
 
-            plt.figure(figsize=(10, 5))
-            ax = sns.barplot(x=rotulos, y=top5.values, hue=rotulos, palette="mako", legend=False)
+        rotulos_antes = [str(x) for x in top5_antes.index]
+        rotulos_depois = [str(x).title() for x in top5_depois.index]
+        nome_titulo = coluna.replace('_', ' ').title()
+        fig, axes = plt.subplots(1, 2, figsize=(16, 5), sharey=True)
 
-            nome_titulo = coluna.replace('_', ' ').title()
-            titulo = 'Acidentes por Dia da Semana' if coluna == 'dia_semana' else f'Top 5 Mais Frequentes: {nome_titulo}'
+        # Esquerda: Antes
+        sns.barplot(x=rotulos_antes, y=top5_antes.values, hue=rotulos_antes, palette="flare", legend=False, ax=axes[0])
+        axes[0].set_title(f'ANTES: {nome_titulo}', fontsize=13, fontweight='bold')
+        axes[0].set_xlabel(nome_titulo, fontsize=10, fontweight='bold')
+        axes[0].set_ylabel('Quantidade', fontsize=10, fontweight='bold')
+        axes[0].tick_params(axis='x', rotation=20)
 
-            plt.title(titulo, fontsize=14, fontweight='bold', pad=15)
-            plt.xlabel(nome_titulo, fontsize=11, fontweight='bold')
-            plt.ylabel('Quantidade de Ocorrências', fontsize=11, fontweight='bold')
+        # Direita: Depois
+        sns.barplot(x=rotulos_depois, y=top5_depois.values, hue=rotulos_depois, palette="mako", legend=False, ax=axes[1])
+        axes[1].set_title(f'DEPOIS: {nome_titulo}', fontsize=13, fontweight='bold')
+        axes[1].set_xlabel(nome_titulo, fontsize=10, fontweight='bold')
+        axes[1].set_ylabel('Quantidade', fontsize=10, fontweight='bold')
+        axes[1].tick_params(axis='x', rotation=20)
 
+        # Coloca os números em cima das barras nos dois gráficos
+        for ax in axes:
             for p in ax.patches:
                 altura = int(p.get_height())
                 ax.annotate(f'{altura:,}'.replace(',', '.'),
                             (p.get_x() + p.get_width() / 2., altura),
-                            ha='center', va='bottom', fontsize=10, fontweight='bold',
-                            color='black', xytext=(0, 5), textcoords='offset points')
+                            ha='center', va='bottom', fontsize=9, fontweight='bold',
+                            xytext=(0, 4), textcoords='offset points')
             ax.margins(y=0.15)
-            plt.tight_layout()
-            plt.show(block=True)
 
-    contagem_vitimas = df_limpo['gravidade_binaria'].value_counts().reindex(ordem_classes)
-
-    plt.figure(figsize=(8, 5))
-    ax = sns.barplot(x=contagem_vitimas.index, y=contagem_vitimas.values, hue=contagem_vitimas.index, palette="rocket", legend=False)
-    plt.title('Distribuição da Variável-Alvo', fontsize=14, fontweight='bold', pad=15)
-    plt.xlabel('Gravidade do Acidente', fontsize=11, fontweight='bold')
-    plt.ylabel('Total de Vítimas', fontsize=11, fontweight='bold')
-
-    for p in ax.patches:
-        altura = int(p.get_height())
-        ax.annotate(f'{altura:,}'.replace(',', '.'),
-                    (p.get_x() + p.get_width() / 2., altura),
-                    ha='center', va='bottom', fontsize=10, fontweight='bold',
-                    color='black', xytext=(0, 5), textcoords='offset points')
-    ax.margins(y=0.15)
-    plt.tight_layout()
-    plt.show(block=True)
-else:
-    print("\nMODO TESTE ATIVADO graficos exploratorios pulados.")
-
+        plt.suptitle(f'Comparação Antes vs. Depois - {nome_titulo}', fontsize=15, fontweight='bold')
+        plt.tight_layout()
+        plt.show(block=True)
 
 # 3 preparação machine learning
 colunas_para_ml = colunas_existentes
-
-if MODO_TESTE:
-    print("[MODO TESTE ATIVADO] Usando amostra de 10.000 registros e K-Fold = 3.")
-    df_ml = df_limpo.sample(n=10000, random_state=42)
-    n_folds_final = 3
-else:
-    df_ml = df_limpo
-    n_folds_final = 10
+df_ml = df_limpo
+n_folds_final = 3
 
 print("\nGerando variáveis One-Hot Encoding...")
 X = pd.get_dummies(df_ml[colunas_para_ml], drop_first=True, dtype=int)
@@ -280,9 +273,16 @@ while True:
 
     acc = accuracy_score(y, y_pred_kfold)
     mcc = matthews_corrcoef(y, y_pred_kfold)
+    cm = confusion_matrix(y, y_pred_kfold, labels=ordem_classes)
+    tn, fp, fn, tp = cm.ravel()
+
+    sensibilidade = tp / (tp + fn)
+    especificidade = tn / (tn + fp)
 
     print(f"\nRESULTADO FINAL - {nome_modelo.upper()}")
     print(f"Acurácia: {acc * 100:.2f}%")
+    print(f"Sensibilidade (Grave/Fatal): {sensibilidade * 100:.2f}%")
+    print(f"Especificidade (Leve/Ileso): {especificidade * 100:.2f}%")
     print(f"MCC: {mcc:.4f}")
 
     print("\n=== RELATÓRIO DE CLASSIFICAÇÃO ===")
